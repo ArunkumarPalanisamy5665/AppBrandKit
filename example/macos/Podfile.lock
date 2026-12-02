@@ -1,0 +1,22 @@
+PODS:
+  - app_brand_kit (1.0.0):
+    - FlutterMacOS
+  - FlutterMacOS (1.0.0)
+
+DEPENDENCIES:
+  - app_brand_kit (from `Flutter/ephemeral/.symlinks/plugins/app_brand_kit/macos`)
+  - FlutterMacOS (from `Flutter/ephemeral`)
+
+EXTERNAL SOURCES:
+  app_brand_kit:
+    :path: Flutter/ephemeral/.symlinks/plugins/app_brand_kit/macos
+  FlutterMacOS:
+    :path: Flutter/ephemeral
+
+SPEC CHECKSUMS:
+  app_brand_kit: 6d5fdde11fa4f727633a27f5699a650eaa2bd658
+  FlutterMacOS: c232990155153907050900a2e175c7773903ba4e
+
+PODFILE CHECKSUM: 1e95c36afbfd1cb6423ceca4de7a8e1b256fb6ac
+
+COCOAPODS: 1.17.0

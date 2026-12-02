@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.appbrandkit">
+    <application>
+        <service
+            android:name="com.appbrandkit.AppBrandKitTaskService"
+            android:exported="false"
+            android:stopWithTask="false" />
+    </application>
+</manifest>

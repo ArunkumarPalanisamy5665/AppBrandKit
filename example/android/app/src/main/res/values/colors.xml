@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <color name="ic_launcher_background">#155E36</color>
+    <color name="ic_launcher_pizza_background">#E65100</color>
+    <color name="ic_launcher_burger_background">#C62828</color>
+    <color name="ic_launcher_pancake_background">#0288D1</color>
+</resources>

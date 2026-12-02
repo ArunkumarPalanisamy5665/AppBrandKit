@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  analyze_and_test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: python3 -m py_compile scripts/brand_generator.py
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - working-directory: example
+        run: |
+          flutter pub get
+          dart run app_brand_kit all --platform all
+          flutter test
+
+  build_web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - working-directory: example
+        run: |
+          flutter pub get
+          dart run app_brand_kit all --platform web
+          flutter build web --release
+
+  build_windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: pip install pillow
+      - working-directory: example
+        run: |
+          flutter pub get
+          dart run app_brand_kit all --platform windows
+          flutter build windows --release
+
+  build_linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+          pip3 install pillow
+      - working-directory: example
+        run: |
+          flutter pub get
+          dart run app_brand_kit all --platform linux
+          flutter build linux --release
+
+  build_macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - working-directory: example
+        run: |
+          flutter pub get
+          dart run app_brand_kit all --platform macos
+          flutter build macos --release
