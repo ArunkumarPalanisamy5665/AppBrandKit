@@ -14,6 +14,8 @@ import 'brand_models.dart';
 /// dynamically via DOM APIs.
 class AppBrandKitWeb extends AppBrandKitPlatform {
   static const String _storageKey = 'app_brand_kit.current_icon';
+  bool _hasAppliedInSession = false;
+  String? _activeInSession;
 
   static void registerWith(Registrar registrar) {
     AppBrandKitPlatform.instance = AppBrandKitWeb();
@@ -85,6 +87,21 @@ class AppBrandKitWeb extends AppBrandKitPlatform {
     }
   }
 
+  bool _domMatches(String expectedAssetPath) {
+    final existing = web.document.querySelectorAll("link[rel*='icon']");
+    if (existing.length == 0) return false;
+    for (var i = 0; i < existing.length; i++) {
+      final node = existing.item(i);
+      if (node != null && node.nodeName.toUpperCase() == 'LINK') {
+        final href = (node as web.HTMLLinkElement).href;
+        if (!href.contains(expectedAssetPath)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   @override
   Future<BrandSwitchResult> setIconResult(
     String? iconName, {
@@ -92,6 +109,20 @@ class AppBrandKitWeb extends AppBrandKitPlatform {
   }) async {
     final normalized = (iconName == null || iconName.isEmpty) ? null : iconName;
     final assetPath = _assetPathFor(normalized);
+    if (_hasAppliedInSession &&
+        _activeInSession == normalized &&
+        _domMatches(assetPath)) {
+      return BrandSwitchResult(
+        status: BrandSwitchStatus.unchanged,
+        requestedIcon: normalized,
+        appliedIcon: normalized,
+        persistedIcon: await getCurrentIcon(),
+        osVerified: true,
+        message: normalized == null
+            ? 'Default browser tab favicon is already active.'
+            : 'Browser tab favicon "$normalized" is already active.',
+      );
+    }
     final exists = await _assetExists(assetPath);
     if (!exists) {
       return BrandSwitchResult(
@@ -112,9 +143,10 @@ class AppBrandKitWeb extends AppBrandKitPlatform {
     if (existing.length > 0) {
       for (var i = 0; i < existing.length; i++) {
         final node = existing.item(i);
-        if (node is web.HTMLLinkElement) {
-          node.type = 'image/png';
-          node.href = cacheBustedHref;
+        if (node != null && node.nodeName.toUpperCase() == 'LINK') {
+          final link = node as web.HTMLLinkElement;
+          link.type = 'image/png';
+          link.href = cacheBustedHref;
         }
       }
     } else if (head != null) {
@@ -131,6 +163,8 @@ class AppBrandKitWeb extends AppBrandKitPlatform {
     } else {
       web.window.localStorage.setItem(_storageKey, normalized);
     }
+    _hasAppliedInSession = true;
+    _activeInSession = normalized;
 
     return BrandSwitchResult(
       status: BrandSwitchStatus.applied,

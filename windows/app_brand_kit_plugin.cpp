@@ -42,13 +42,19 @@ std::filesystem::path GetStateFilePath() {
   }
   wchar_t exe_buf[MAX_PATH];
   DWORD exe_len = GetModuleFileNameW(nullptr, exe_buf, MAX_PATH);
-  std::string exe_stem = exe_len > 0
-      ? std::filesystem::path(std::wstring(exe_buf, exe_len)).stem().string()
-      : "app";
-  std::filesystem::path dir = base / "app_brand_kit";
+  std::wstring exe_stem = exe_len > 0
+      ? std::filesystem::path(std::wstring(exe_buf, exe_len)).stem().wstring()
+      : L"app";
+  std::filesystem::path dir = base / L"app_brand_kit";
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
-  return dir / (exe_stem + ".txt");
+  return dir / (exe_stem + L".txt");
+}
+
+bool IsValidIconName(const std::string& name) {
+  return !name.empty() && name.find('/') == std::string::npos &&
+         name.find('\\') == std::string::npos &&
+         name.find("..") == std::string::npos;
 }
 
 std::optional<std::string> ReadPersistedIcon() {
@@ -56,7 +62,11 @@ std::optional<std::string> ReadPersistedIcon() {
   if (!in.is_open()) return std::nullopt;
   std::string line;
   std::getline(in, line);
-  if (line.empty()) return std::nullopt;
+  while (!line.empty() &&
+         (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
+    line.pop_back();
+  }
+  if (!IsValidIconName(line)) return std::nullopt;
   return line;
 }
 
@@ -94,6 +104,8 @@ class AppBrandKitPlugin : public flutter::Plugin {
   flutter::PluginRegistrarWindows* registrar_;
   HICON small_icon_ = nullptr;
   HICON big_icon_ = nullptr;
+  bool applied_in_session_ = false;
+  std::optional<std::string> active_in_session_;
 };
 
 void AppBrandKitPlugin::RegisterWithRegistrar(
@@ -138,6 +150,11 @@ bool AppBrandKitPlugin::ApplyIcon(const std::optional<std::string>& icon_name,
   }
   if (hwnd == nullptr) {
     if (err) *err = "Active Windows HWND not available.";
+    return false;
+  }
+
+  if (icon_name.has_value() && !IsValidIconName(*icon_name)) {
+    if (err) *err = "Invalid Windows icon name: " + *icon_name;
     return false;
   }
 
@@ -233,6 +250,8 @@ void AppBrandKitPlugin::HandleMethodCall(
     if (saved.has_value()) {
       std::string err;
       if (ApplyIcon(saved, &err)) {
+        applied_in_session_ = true;
+        active_in_session_ = saved;
         res[flutter::EncodableValue("status")] = flutter::EncodableValue("applied");
         res[flutter::EncodableValue("requestedIcon")] = flutter::EncodableValue(*saved);
         res[flutter::EncodableValue("appliedIcon")] = flutter::EncodableValue(*saved);
@@ -277,13 +296,50 @@ void AppBrandKitPlugin::HandleMethodCall(
       }
     }
 
+    auto current_saved = ReadPersistedIcon();
+    if (is_detailed && applied_in_session_ && active_in_session_ == icon_name &&
+        current_saved == icon_name) {
+      flutter::EncodableMap res;
+      res[flutter::EncodableValue("status")] = flutter::EncodableValue("unchanged");
+      res[flutter::EncodableValue("requestedIcon")] =
+          icon_name.has_value() ? flutter::EncodableValue(*icon_name)
+                                : flutter::EncodableValue();
+      res[flutter::EncodableValue("appliedIcon")] =
+          current_saved.has_value() ? flutter::EncodableValue(*current_saved)
+                                    : flutter::EncodableValue();
+      res[flutter::EncodableValue("persistedIcon")] =
+          current_saved.has_value() ? flutter::EncodableValue(*current_saved)
+                                    : flutter::EncodableValue();
+      res[flutter::EncodableValue("osVerified")] = flutter::EncodableValue(false);
+      res[flutter::EncodableValue("message")] = flutter::EncodableValue(
+          "Requested Windows window icon is already active.");
+      result->Success(flutter::EncodableValue(res));
+      return;
+    }
+
     std::string err;
     if (!ApplyIcon(icon_name, &err)) {
-      result->Error("SET_ICON_FAILED", err);
+      if (is_detailed) {
+        flutter::EncodableMap res;
+        res[flutter::EncodableValue("status")] = flutter::EncodableValue("failed");
+        res[flutter::EncodableValue("requestedIcon")] =
+            icon_name.has_value() ? flutter::EncodableValue(*icon_name)
+                                  : flutter::EncodableValue();
+        res[flutter::EncodableValue("persistedIcon")] =
+            current_saved.has_value() ? flutter::EncodableValue(*current_saved)
+                                      : flutter::EncodableValue();
+        res[flutter::EncodableValue("osVerified")] = flutter::EncodableValue(false);
+        res[flutter::EncodableValue("message")] = flutter::EncodableValue(err);
+        result->Success(flutter::EncodableValue(res));
+      } else {
+        result->Error("SET_ICON_FAILED", err);
+      }
       return;
     }
 
     WritePersistedIcon(icon_name);
+    applied_in_session_ = true;
+    active_in_session_ = icon_name;
     if (is_detailed) {
       flutter::EncodableMap res;
       res[flutter::EncodableValue("status")] = flutter::EncodableValue("applied");

@@ -122,9 +122,27 @@ class _BrandKitHomePageState extends State<BrandKitHomePage> {
                     ),
                     const SizedBox(height: 16),
                     if (caps != null && caps.hasAnyRuntimeSupport) ...[
-                      Text(
-                        'Select Runtime Icon',
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Select Runtime Icon',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              OutlinedButton(
+                                onPressed: _busy ? null : () => _applyIcon('invalid_missing_icon'),
+                                child: const Text('Test Invalid'),
+                              ),
+                              OutlinedButton(
+                                onPressed: _busy ? null : () => _applyIcon(null),
+                                child: const Text('Reset'),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 10),
                       GridView.count(

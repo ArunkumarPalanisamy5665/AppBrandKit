@@ -24,6 +24,8 @@
 struct _AppBrandKitPlugin {
   GObject parent_instance;
   FlPluginRegistrar* registrar;
+  gboolean applied_in_session;
+  gchar* active_in_session;
 };
 
 G_DEFINE_TYPE(AppBrandKitPlugin, app_brand_kit_plugin, g_object_get_type())
@@ -55,12 +57,21 @@ std::filesystem::path GetStateFilePath() {
   return dir / (GetExecutableStem() + ".txt");
 }
 
+bool IsValidIconName(const std::string& name) {
+  return !name.empty() && name.find('/') == std::string::npos &&
+         name.find("..") == std::string::npos;
+}
+
 std::optional<std::string> ReadPersistedIcon() {
   std::ifstream in(GetStateFilePath());
   if (!in.is_open()) return std::nullopt;
   std::string line;
   std::getline(in, line);
-  if (line.empty()) return std::nullopt;
+  while (!line.empty() &&
+         (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) {
+    line.pop_back();
+  }
+  if (!IsValidIconName(line)) return std::nullopt;
   return line;
 }
 
@@ -102,6 +113,11 @@ bool ApplyGtkIcon(FlPluginRegistrar* registrar,
   GtkWidget* toplevel = view ? gtk_widget_get_toplevel(GTK_WIDGET(view)) : nullptr;
   if (!toplevel || !GTK_IS_WINDOW(toplevel)) {
     if (err) *err = "Active GTK window not available.";
+    return false;
+  }
+
+  if (icon_name.has_value() && !IsValidIconName(*icon_name)) {
+    if (err) *err = "Invalid Linux icon name: " + *icon_name;
     return false;
   }
 
@@ -176,6 +192,9 @@ static void app_brand_kit_plugin_handle_method_call(
     if (saved.has_value()) {
       std::string err;
       if (ApplyGtkIcon(self->registrar, saved, &err)) {
+        self->applied_in_session = TRUE;
+        g_free(self->active_in_session);
+        self->active_in_session = g_strdup(saved->c_str());
         fl_value_set_string_take(res, "status", fl_value_new_string("applied"));
         fl_value_set_string_take(res, "requestedIcon", fl_value_new_string(saved->c_str()));
         fl_value_set_string_take(res, "appliedIcon", fl_value_new_string(saved->c_str()));
@@ -216,12 +235,61 @@ static void app_brand_kit_plugin_handle_method_call(
       }
     }
 
+    auto current_saved = ReadPersistedIcon();
+    std::optional<std::string> session_icon =
+        self->active_in_session ? std::optional<std::string>(self->active_in_session)
+                                : std::nullopt;
+    if (is_detailed && self->applied_in_session && session_icon == icon_name &&
+        current_saved == icon_name) {
+      g_autoptr(FlValue) res = fl_value_new_map();
+      fl_value_set_string_take(res, "status", fl_value_new_string("unchanged"));
+      fl_value_set_string_take(
+          res, "requestedIcon",
+          icon_name.has_value() ? fl_value_new_string(icon_name->c_str())
+                                : fl_value_new_null());
+      fl_value_set_string_take(
+          res, "appliedIcon",
+          current_saved.has_value() ? fl_value_new_string(current_saved->c_str())
+                                    : fl_value_new_null());
+      fl_value_set_string_take(
+          res, "persistedIcon",
+          current_saved.has_value() ? fl_value_new_string(current_saved->c_str())
+                                    : fl_value_new_null());
+      fl_value_set_string_take(res, "osVerified", fl_value_new_bool(FALSE));
+      fl_value_set_string_take(
+          res, "message",
+          fl_value_new_string("Requested Linux window icon is already active."));
+      response = FL_METHOD_RESPONSE(fl_method_success_response_new(res));
+      fl_method_call_respond(method_call, response, nullptr);
+      return;
+    }
+
     std::string err;
     if (!ApplyGtkIcon(self->registrar, icon_name, &err)) {
-      response = FL_METHOD_RESPONSE(
-          fl_method_error_response_new("SET_ICON_FAILED", err.c_str(), nullptr));
+      if (is_detailed) {
+        g_autoptr(FlValue) res = fl_value_new_map();
+        fl_value_set_string_take(res, "status", fl_value_new_string("failed"));
+        fl_value_set_string_take(
+            res, "requestedIcon",
+            icon_name.has_value() ? fl_value_new_string(icon_name->c_str())
+                                  : fl_value_new_null());
+        fl_value_set_string_take(
+            res, "persistedIcon",
+            current_saved.has_value() ? fl_value_new_string(current_saved->c_str())
+                                      : fl_value_new_null());
+        fl_value_set_string_take(res, "osVerified", fl_value_new_bool(FALSE));
+        fl_value_set_string_take(res, "message", fl_value_new_string(err.c_str()));
+        response = FL_METHOD_RESPONSE(fl_method_success_response_new(res));
+      } else {
+        response = FL_METHOD_RESPONSE(
+            fl_method_error_response_new("SET_ICON_FAILED", err.c_str(), nullptr));
+      }
     } else {
       WritePersistedIcon(icon_name);
+      self->applied_in_session = TRUE;
+      g_free(self->active_in_session);
+      self->active_in_session =
+          icon_name.has_value() ? g_strdup(icon_name->c_str()) : nullptr;
       if (is_detailed) {
         g_autoptr(FlValue) res = fl_value_new_map();
         fl_value_set_string_take(res, "status", fl_value_new_string("applied"));
@@ -256,6 +324,8 @@ static void app_brand_kit_plugin_handle_method_call(
 }
 
 static void app_brand_kit_plugin_dispose(GObject* object) {
+  AppBrandKitPlugin* self = APP_BRAND_KIT_PLUGIN(object);
+  g_clear_pointer(&self->active_in_session, g_free);
   G_OBJECT_CLASS(app_brand_kit_plugin_parent_class)->dispose(object);
 }
 

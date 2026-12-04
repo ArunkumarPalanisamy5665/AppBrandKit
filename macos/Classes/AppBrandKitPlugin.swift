@@ -3,6 +3,8 @@ import FlutterMacOS
 
 public class AppBrandKitPlugin: NSObject, FlutterPlugin {
   private static let defaultsKey = "app_brand_kit.current_icon"
+  private var appliedInSession = false
+  private var lastAppliedTiffData: Data?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "app_brand_kit", binaryMessenger: registrar.messenger)
@@ -71,10 +73,40 @@ public class AppBrandKitPlugin: NSObject, FlutterPlugin {
       let args = call.arguments as? [String: Any]
       let rawName = args?["iconName"] as? String
       let iconName = (rawName?.isEmpty ?? true) ? nil : rawName
+      let savedRaw = UserDefaults.standard.string(forKey: Self.defaultsKey)
+      let currentSaved = (savedRaw?.isEmpty ?? true) ? nil : savedRaw
+
+      let isNativeSynced = appliedInSession &&
+        (lastAppliedTiffData == nil ||
+          NSApplication.shared.applicationIconImage?.tiffRepresentation == lastAppliedTiffData)
+
+      if isDetailed && currentSaved == iconName && isNativeSynced {
+        result([
+          "status": "unchanged",
+          "requestedIcon": iconName as Any,
+          "appliedIcon": currentSaved as Any,
+          "persistedIcon": currentSaved as Any,
+          "osVerified": true,
+          "message": iconName == nil
+            ? "Default macOS Dock icon is already active."
+            : "macOS Dock icon '\(iconName!)' is already active."
+        ])
+        return
+      }
 
       let applyRes = applyIcon(named: iconName)
       if let err = applyRes.error {
-        result(FlutterError(code: "SET_ICON_FAILED", message: err, details: nil))
+        if isDetailed {
+          result([
+            "status": "failed",
+            "requestedIcon": iconName as Any,
+            "persistedIcon": currentSaved as Any,
+            "osVerified": false,
+            "message": err
+          ])
+        } else {
+          result(FlutterError(code: "SET_ICON_FAILED", message: err, details: nil))
+        }
         return
       }
 
@@ -105,10 +137,20 @@ public class AppBrandKitPlugin: NSObject, FlutterPlugin {
   }
 
   private func applyIcon(named iconName: String?) -> (ok: Bool, error: String?) {
-    guard let iconName = iconName else {
-      DispatchQueue.main.async {
-        NSApplication.shared.applicationIconImage = nil
+    let setOnMain: (NSImage?) -> Void = { image in
+      if Thread.isMainThread {
+        NSApplication.shared.applicationIconImage = image
+      } else {
+        DispatchQueue.main.sync {
+          NSApplication.shared.applicationIconImage = image
+        }
       }
+    }
+
+    guard let iconName = iconName else {
+      setOnMain(nil)
+      appliedInSession = true
+      lastAppliedTiffData = NSApplication.shared.applicationIconImage?.tiffRepresentation
       return (true, nil)
     }
 
@@ -120,9 +162,9 @@ public class AppBrandKitPlugin: NSObject, FlutterPlugin {
       )
     }
 
-    DispatchQueue.main.async {
-      NSApplication.shared.applicationIconImage = image
-    }
+    setOnMain(image)
+    appliedInSession = true
+    lastAppliedTiffData = NSApplication.shared.applicationIconImage?.tiffRepresentation
     return (true, nil)
   }
 

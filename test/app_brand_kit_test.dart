@@ -166,4 +166,164 @@ void main() {
       expect(init.status, BrandSwitchStatus.unsupported);
     });
   });
+
+  group('MethodChannel desktop contract (mocked native channel)', () {
+    const channel = MethodChannel('app_brand_kit');
+    late String? persistedIcon;
+    late String activePlatform;
+    late bool failNextApply;
+
+    setUp(() {
+      persistedIcon = null;
+      activePlatform = 'macos';
+      failNextApply = false;
+      AppBrandKitPlatform.instance = MethodChannelAppBrandKit();
+
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+        switch (call.method) {
+          case 'isSupported':
+            return true;
+          case 'getCapabilities':
+            return <String, Object?>{
+              'platform': activePlatform,
+              'dockIcon': activePlatform == 'macos' ? 'supported' : 'unsupported',
+              'windowIcon': (activePlatform == 'windows' || activePlatform == 'linux')
+                  ? 'supported'
+                  : 'unsupported',
+              'taskbarIcon': activePlatform == 'windows'
+                  ? 'conditional'
+                  : (activePlatform == 'linux' ? 'supported' : 'unsupported'),
+              'immediateSwitch': 'supported',
+              'requiresRestart': false,
+              'supportsPersistence': true,
+            };
+          case 'getCurrentIcon':
+            return persistedIcon;
+          case 'initialize':
+            if (persistedIcon == null) {
+              return <String, Object?>{
+                'status': 'unchanged',
+                'osVerified': activePlatform == 'macos',
+                'message': 'Default icon active.',
+              };
+            }
+            if (failNextApply) {
+              return <String, Object?>{
+                'status': 'failed',
+                'requestedIcon': persistedIcon,
+                'persistedIcon': persistedIcon,
+                'osVerified': false,
+                'message': 'Asset missing on disk',
+              };
+            }
+            return <String, Object?>{
+              'status': 'applied',
+              'requestedIcon': persistedIcon,
+              'appliedIcon': persistedIcon,
+              'persistedIcon': persistedIcon,
+              'osVerified': activePlatform == 'macos',
+              'message': 'Restored icon.',
+            };
+          case 'setIconWithResult':
+            final args = call.arguments as Map<Object?, Object?>?;
+            final raw = args?['iconName'] as String?;
+            final iconName = (raw == null || raw.isEmpty) ? null : raw;
+            if (persistedIcon == iconName) {
+              return <String, Object?>{
+                'status': 'unchanged',
+                'requestedIcon': iconName,
+                'appliedIcon': persistedIcon,
+                'persistedIcon': persistedIcon,
+                'osVerified': activePlatform == 'macos',
+                'message': 'Already active.',
+              };
+            }
+            if (failNextApply || iconName == 'invalid_icon') {
+              return <String, Object?>{
+                'status': 'failed',
+                'requestedIcon': iconName,
+                'persistedIcon': persistedIcon,
+                'osVerified': false,
+                'message': 'Unknown or missing icon.',
+              };
+            }
+            persistedIcon = iconName;
+            return <String, Object?>{
+              'status': 'applied',
+              'requestedIcon': iconName,
+              'appliedIcon': iconName,
+              'persistedIcon': iconName,
+              'osVerified': activePlatform == 'macos',
+              'message': 'Switched icon.',
+            };
+          default:
+            return null;
+        }
+      });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('capability detection parses macOS, Windows, and Linux maps', () async {
+      for (final plat in ['macos', 'windows', 'linux']) {
+        activePlatform = plat;
+        final caps = await AppBrandKit.getCapabilities();
+        expect(caps.platform, plat);
+        expect(caps.hasAnyRuntimeSupport, isTrue);
+        expect(caps.supportsPersistence, isTrue);
+        expect(caps.requiresRestart, isFalse);
+      }
+    });
+
+    test('full lifecycle: init, switch, duplicate, failure recovery, persistence, reset', () async {
+      final firstInit = await AppBrandKit.initialize();
+      expect(firstInit.status, BrandSwitchStatus.unchanged);
+      expect(await AppBrandKit.getCurrentIcon(), isNull);
+
+      final s1 = await AppBrandKit.setIconWithResult('pizza');
+      expect(s1.status, BrandSwitchStatus.applied);
+      expect(s1.persistedIcon, 'pizza');
+      expect(s1.osVerified, isTrue);
+
+      // Duplicate request returns unchanged
+      final dup = await AppBrandKit.setIconWithResult('pizza');
+      expect(dup.status, BrandSwitchStatus.unchanged);
+
+      // Failed request preserves persistedIcon ('pizza')
+      final bad = await AppBrandKit.setIconWithResult('invalid_icon');
+      expect(bad.status, BrandSwitchStatus.failed);
+      expect(bad.persistedIcon, 'pizza');
+      expect(await AppBrandKit.getCurrentIcon(), 'pizza');
+
+      // Alternate-to-alternate switch
+      final s2 = await AppBrandKit.setIconWithResult('burger');
+      expect(s2.status, BrandSwitchStatus.applied);
+      expect(s2.persistedIcon, 'burger');
+
+      // Re-initialization restores persisted icon
+      final reInit = await AppBrandKit.initialize();
+      expect(reInit.status, BrandSwitchStatus.applied);
+      expect(reInit.appliedIcon, 'burger');
+
+      // Reset to default
+      final reset = await AppBrandKit.resetIconWithResult();
+      expect(reset.status, BrandSwitchStatus.applied);
+      expect(reset.persistedIcon, isNull);
+      expect(await AppBrandKit.getCurrentIcon(), isNull);
+    });
+
+    test('concurrent setIconWithResult calls serialize cleanly', () async {
+      final results = await Future.wait([
+        AppBrandKit.setIconWithResult('pizza'),
+        AppBrandKit.setIconWithResult('burger'),
+        AppBrandKit.setIconWithResult('pancake'),
+      ]);
+      expect(results.every((r) => r.isSuccess), isTrue);
+      expect(await AppBrandKit.getCurrentIcon(), 'pancake');
+    });
+  });
 }

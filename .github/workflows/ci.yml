@@ -35,6 +35,19 @@ jobs:
           flutter pub get
           dart run app_brand_kit all --platform web
           flutter build web --release
+          flutter build web --wasm
+
+  min_supported_sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.19.0'
+          channel: stable
+      - run: flutter pub get
+      - run: dart analyze
+      - run: flutter test
 
   build_windows:
     runs-on: windows-latest
@@ -78,4 +91,6 @@ jobs:
         run: |
           flutter pub get
           dart run app_brand_kit all --platform macos
+          flutter build macos --debug
+          xcodebuild test -workspace macos/Runner.xcworkspace -scheme Runner -destination 'platform=macOS,arch=arm64' -only-testing:RunnerTests/RunnerTests/testMacosCapabilitiesAndLifecycle 'TEST_HOST=$(BUILT_PRODUCTS_DIR)/BrandKit Demo.app/Contents/MacOS/BrandKit Demo'
           flutter build macos --release
